@@ -15,7 +15,7 @@ The plugin exposes these LLM-visible tools:
 `chatId` is intentionally absent from both LLM Tool schemas. The plugin obtains routing from
 nanobot's active `RequestContext`, so a model cannot choose another chat partition.
 
-## Compatibility
+## Requirements
 
 - Python 3.11 or newer
 - `nanobot-ai>=0.3.0,<0.4.0`
@@ -25,22 +25,36 @@ nanobot's active `RequestContext`, so a model cannot choose another chat partiti
 This plugin was implemented and loader-tested against the nanobot 0.3.0 Tool and
 `RequestContext` contracts.
 
+Install the plugin into the exact Python environment that runs nanobot. For example, activate the
+same virtual environment before running `pip`. If nanobot runs in a container, install the plugin
+inside that container or add the installation to the image build; installing it only on the host
+does not make it available in the container.
+
 ## Install
 
-Install into the exact Python environment that runs nanobot:
+Clone the repository, enter it, and install the package:
 
 ```bash
+git clone https://github.com/yuklcool/nanobot-ask-panel-plugin.git
+cd nanobot-ask-panel-plugin
 python -m pip install .
 ```
 
-For editable development with test and lint dependencies:
+For editable development, install the package with its test and lint dependencies instead:
 
 ```bash
 python -m pip install -e '.[dev]'
 ```
 
-Restart the nanobot process after installation. nanobot discovers third-party tools through the
-`nanobot.tools` Python entry-point group; no nanobot source edit is required.
+Set the variables described in [Configuration](#configuration), then restart the nanobot process.
+nanobot discovers third-party tools through the `nanobot.tools` Python entry-point group; no
+nanobot source edit is required.
+
+Confirm that the package is installed in the active environment:
+
+```bash
+python -m pip show nanobot-ask-panel
+```
 
 ## Configuration
 
@@ -75,9 +89,9 @@ python - <<'PY'
 from importlib.metadata import entry_points
 
 for entry_point in entry_points(group="nanobot.tools"):
-		if entry_point.dist.name == "nanobot-ask-panel":
-				tool = entry_point.load()()
-				print(entry_point.name, "->", tool.name)
+    if entry_point.dist.name == "nanobot-ask-panel":
+        tool = entry_point.load()()
+        print(entry_point.name, "->", tool.name)
 PY
 ```
 
@@ -90,6 +104,27 @@ ask_panel_queue -> get_panel_queue
 
 The names on the left are Python packaging identifiers. The names on the right are the actual
 Tool names registered with nanobot and presented to the model.
+
+## Uninstall
+
+Use the same Python interpreter or activated virtual environment that runs nanobot:
+
+```bash
+python -m pip uninstall nanobot-ask-panel
+```
+
+Confirm that the package is no longer installed:
+
+```bash
+python -m pip show nanobot-ask-panel
+```
+
+`pip show` should report `Package(s) not found`. Restart nanobot so the removed entry points are no
+longer present in the running process. You can also remove the `ASK_PANEL_*` variables from the
+nanobot process configuration if they are no longer used.
+
+Uninstalling this plugin does not remove forms, queue entries, or uploaded files stored by the
+AskPanel daemon. Manage that data separately on the daemon host when required.
 
 ## Routing contract
 
