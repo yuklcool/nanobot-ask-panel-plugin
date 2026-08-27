@@ -14,7 +14,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 from nanobot.agent.tools import Tool, ToolResult
 from nanobot.agent.tools.context import current_request_context
 
-from .client import AskPanelClient, AskPanelError, AskPanelSettings
+from .client import AskPanelActionTimeoutError, AskPanelClient, AskPanelError, AskPanelSettings
 from .schema import (
     ASK_USER_QUESTIONS_PARAMETERS,
     GET_PANEL_QUEUE_PARAMETERS,
@@ -227,7 +227,8 @@ class RenderA2uiTool(Tool):
             "ordinary explanation remains Markdown. Every message must target one surfaceId and "
             "use the official basic catalog. New surfaces start with createSurface. Set "
             "wait_for_action=true when a Button or form decision must return to the agent, or "
-            "false for display-only UI. The current chat routing is injected automatically."
+            "false for display-only UI. Interactive waits time out and cancel the Surface instead "
+            "of blocking forever. The current chat routing is injected automatically."
         )
 
     @property
@@ -238,6 +239,7 @@ class RenderA2uiTool(Tool):
         self,
         messages: list[dict[str, Any]] | None = None,
         wait_for_action: bool = False,
+        action_timeout_seconds: float | None = None,
         replace: bool = False,
         **_: Any,
     ) -> str:
@@ -246,6 +248,7 @@ class RenderA2uiTool(Tool):
             return context_error
 
         record_id: str | None = None
+        surface_id: str | None = None
         try:
             async with self._client_factory() as client:
                 surface = await client.publish_a2ui(
@@ -257,6 +260,7 @@ class RenderA2uiTool(Tool):
                     }
                 )
                 record_id = surface["id"]
+                surface_id = surface.get("surfaceId")
                 if not wait_for_action or surface.get("status") == "deleted":
                     payload = {
                         "status": "deleted" if surface.get("status") == "deleted" else "rendered",
@@ -266,7 +270,21 @@ class RenderA2uiTool(Tool):
                     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
                 try:
-                    result = await client.wait_for_a2ui_action(record_id)
+                    result = await client.wait_for_a2ui_action(
+                        record_id,
+                        timeout_seconds=action_timeout_seconds,
+                    )
+                except AskPanelActionTimeoutError as exc:
+                    await client.cancel_a2ui_surface(record_id)
+                    return json.dumps(
+                        {
+                            "status": "timed_out",
+                            "surfaceId": surface_id,
+                            "timeoutSeconds": exc.timeout_seconds,
+                        },
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    )
                 except asyncio.CancelledError:
                     try:
                         await asyncio.wait_for(client.cancel_a2ui_surface(record_id), timeout=2.0)

@@ -1,6 +1,6 @@
 """nanobot AskPanel tool plugin."""
 
-from .tools import AskUserQuestionsTool, GetPanelQueueTool, RenderA2uiTool
+from .tools import GetPanelQueueTool, RenderA2uiTool
 
-__all__ = ["AskUserQuestionsTool", "GetPanelQueueTool", "RenderA2uiTool"]
-__version__ = "0.1.0"
+__all__ = ["GetPanelQueueTool", "RenderA2uiTool"]
+__version__ = "0.2.0"

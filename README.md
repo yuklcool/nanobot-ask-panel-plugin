@@ -1,15 +1,12 @@
 # nanobot AskPanel Tool Plugin
 
 Native nanobot 0.3.x Tool Plugin for the
-[nanobot Ask Panel interaction daemon](https://github.com/yuklcool/nanobot-ask-panel). It adds
-structured Human-in-the-Loop forms and a chat-scoped notes/attachments inbox without modifying
-nanobot source. It also provides a separate A2UI v0.9.1 output channel for interactive UI while
-ordinary nanobot answers remain Markdown.
+[nanobot Ask Panel interaction daemon](https://github.com/yuklcool/nanobot-ask-panel). It provides
+a separate A2UI v0.9.1 output channel for interactive UI plus a chat-scoped notes/attachments inbox
+without modifying nanobot source. Ordinary nanobot answers remain Markdown.
 
 The plugin exposes these LLM-visible tools:
 
-- `ask_user_questions`: create a structured form for the current chat and wait for its terminal
-	result;
 - `get_panel_queue`: atomically consume notes and attachment metadata sent from the current chat's
 	browser panel;
 - `render_a2ui`: publish trusted Basic Catalog A2UI messages into the current chat and optionally
@@ -66,6 +63,7 @@ The plugin reads settings when a Tool creates its HTTP client:
 ```bash
 export ASK_PANEL_URL=http://127.0.0.1:13391/api
 export ASK_PANEL_SERVICE_TOKEN=replace-with-the-daemon-token
+export ASK_PANEL_A2UI_ACTION_TIMEOUT_SECONDS=300
 ```
 
 | Variable | Default | Purpose |
@@ -73,6 +71,7 @@ export ASK_PANEL_SERVICE_TOKEN=replace-with-the-daemon-token
 | `ASK_PANEL_URL` | `http://127.0.0.1:13391/api` | Absolute daemon API root |
 | `ASK_PANEL_SERVICE_TOKEN` | empty | Bearer token matching the daemon |
 | `ASK_PANEL_LONG_POLL_SECONDS` | `25` | Duration requested for each short wait |
+| `ASK_PANEL_A2UI_ACTION_TIMEOUT_SECONDS` | `300` | Overall seconds to wait for a user A2UI Action |
 | `ASK_PANEL_RETRY_DELAY_SECONDS` | `1` | Initial retry delay after a temporary wait failure |
 | `ASK_PANEL_MAX_RETRY_DELAY_SECONDS` | `10` | Maximum exponential retry delay |
 
@@ -101,7 +100,6 @@ PY
 Expected output:
 
 ```text
-ask_panel_questions -> ask_user_questions
 ask_panel_queue -> get_panel_queue
 ask_panel_a2ui -> render_a2ui
 ```
@@ -132,9 +130,8 @@ AskPanel daemon. Manage that data separately on the daemon host when required.
 
 ## Routing contract
 
-All tools require an active nanobot request context and a non-empty `chat_id`. The interactive
-tools send
-this routing metadata to the daemon:
+All tools require an active nanobot request context and a non-empty `chat_id`. Interactive tools
+send this routing metadata to the daemon:
 
 | nanobot `RequestContext` | Daemon routing field |
 | --- | --- |
@@ -147,60 +144,11 @@ this routing metadata to the daemon:
 Only `chatId` is required by the daemon. The remaining values are persisted for traceability and
 are not exposed in browser-safe form or A2UI representations.
 
-## `ask_user_questions`
+## Legacy `ask_user_questions` implementation (not registered)
 
-Input example:
-
-```json
-{
-	"title": "Release settings",
-	"questions": [
-		{"id": "name", "label": "Release name", "type": "text"},
-		{
-			"id": "channel",
-			"label": "Channel",
-			"type": "select",
-			"options": ["stable", "preview"]
-		},
-		{
-			"id": "checks",
-			"label": "Required checks",
-			"type": "multiselect",
-			"options": ["unit", "integration"],
-			"required": false
-		},
-		{"id": "artifact", "label": "Artifact", "type": "file", "accept": ".zip"}
-	]
-}
-```
-
-Supported types are `text`, `textarea`, `select`, `multiselect`, `number`, `date`, and `file`.
-Fields are required by default. See the
-[daemon API documentation](https://github.com/yuklcool/nanobot-ask-panel/blob/main/docs/API.md)
-for the exact validation rules.
-
-The returned JSON has one of these shapes:
-
-```json
-{"status": "answered", "answers": {"name": "v1.2.3", "channel": "stable"}}
-```
-
-```json
-{"status": "cancelled", "reason": "user_cancelled"}
-```
-
-```json
-{"status": "expired"}
-```
-
-nanobot awaits the Tool while the client performs repeated short long-poll requests. Transport
-errors, timeouts, HTTP 408/425/429, and common temporary 5xx responses retry with bounded
-exponential backoff. Form creation is deliberately not retried because replaying the POST could
-create duplicate forms.
-
-If the nanobot task is cancelled, the plugin makes a best-effort request to cancel the pending
-form. If waiting fails permanently after form creation, it also attempts to cancel that form
-before returning a Tool error.
+Version 0.2.0 intentionally removed the `ask_panel_questions` entry point. Nanobot therefore does
+not discover or present `ask_user_questions` to the model. Its implementation and the daemon form
+API remain in the source only so the feature can be restored later without a data migration.
 
 ## `render_a2ui`
 
@@ -238,12 +186,14 @@ official trusted Basic Catalog:
     }
   ],
   "wait_for_action": true,
+  "action_timeout_seconds": 300,
   "replace": false
 }
 ```
 
 `wait_for_action=false` returns immediately with `{"status":"rendered",...}`. With
-`wait_for_action=true`, the Tool long-polls until the renderer returns one standard A2UI Action:
+`wait_for_action=true`, the Tool long-polls until the renderer returns one standard A2UI Action or
+the overall action deadline is reached:
 
 ```json
 {
@@ -262,6 +212,16 @@ official trusted Basic Catalog:
 
 Append updates omit `createSurface`; set `replace=true` to rebuild an existing surface. If the
 nanobot turn is cancelled while waiting, the plugin makes a best-effort surface cancellation.
+If the user does not act within `action_timeout_seconds` (or the 300-second environment default),
+the plugin cancels the Surface and returns:
+
+```json
+{"status":"timed_out","surfaceId":"offline-devices","timeoutSeconds":300}
+```
+
+The 25-second long-poll setting is only one HTTP wait window; it is not the user deadline. See
+[the complete conversation test](docs/A2UI-CONVERSATION-TEST.md) for a trigger prompt, expected
+Tool call, click return, and no-click timeout scenario.
 
 ## `get_panel_queue`
 
@@ -311,6 +271,6 @@ ruff check .
 python -m pip wheel . --no-deps --wheel-dir dist
 ```
 
-The tests cover settings validation, HTTP errors, temporary wait retries, form/A2UI cancellation,
-RequestContext routing, Tool result shaping, A2UI Action return, queue isolation inputs, and
-missing-context errors.
+The tests cover entry-point registration, settings validation, HTTP errors, temporary wait retries,
+form/A2UI cancellation, the overall no-click deadline, RequestContext routing, a complete paused
+conversation and Action return, queue isolation inputs, and missing-context errors.

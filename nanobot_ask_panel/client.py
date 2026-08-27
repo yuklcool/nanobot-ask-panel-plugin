@@ -27,6 +27,14 @@ class AskPanelTransportError(AskPanelError):
     """A transport failure usable for retry decisions without leaking httpx errors."""
 
 
+class AskPanelActionTimeoutError(AskPanelError):
+    """The user did not submit an A2UI action before the overall deadline."""
+
+    def __init__(self, timeout_seconds: float) -> None:
+        super().__init__(f"A2UI action timed out after {timeout_seconds:g} seconds")
+        self.timeout_seconds = timeout_seconds
+
+
 _RETRIABLE_WAIT_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504})
 
 
@@ -35,6 +43,7 @@ class AskPanelSettings:
     base_url: str = "http://127.0.0.1:13391/api"
     service_token: str = ""
     long_poll_seconds: float = 25.0
+    a2ui_action_timeout_seconds: float = 300.0
     retry_delay_seconds: float = 1.0
     max_retry_delay_seconds: float = 10.0
 
@@ -46,6 +55,13 @@ class AskPanelSettings:
             long_poll_seconds=_positive_float(
                 os.getenv("ASK_PANEL_LONG_POLL_SECONDS", str(cls.long_poll_seconds)),
                 "ASK_PANEL_LONG_POLL_SECONDS",
+            ),
+            a2ui_action_timeout_seconds=_positive_float(
+                os.getenv(
+                    "ASK_PANEL_A2UI_ACTION_TIMEOUT_SECONDS",
+                    str(cls.a2ui_action_timeout_seconds),
+                ),
+                "ASK_PANEL_A2UI_ACTION_TIMEOUT_SECONDS",
             ),
             retry_delay_seconds=_positive_float(
                 os.getenv("ASK_PANEL_RETRY_DELAY_SECONDS", str(cls.retry_delay_seconds)),
@@ -138,12 +154,32 @@ class AskPanelClient:
             raise AskPanelError("AskPanel A2UI response did not contain a record id")
         return result
 
-    async def wait_for_a2ui_action(self, record_id: str) -> dict[str, Any]:
-        return await self._wait_for_terminal(
-            f"a2ui/surfaces/{record_id}/wait",
-            terminal_statuses={"actioned", "cancelled", "deleted"},
-            entity="A2UI surface",
+    async def wait_for_a2ui_action(
+        self,
+        record_id: str,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        overall_timeout = (
+            self.settings.a2ui_action_timeout_seconds
+            if timeout_seconds is None
+            else timeout_seconds
         )
+        if isinstance(overall_timeout, bool) or not isinstance(overall_timeout, (int, float)):
+            raise ValueError("action_timeout_seconds must be a positive number")
+        if overall_timeout <= 0:
+            raise ValueError("action_timeout_seconds must be a positive number")
+        try:
+            return await asyncio.wait_for(
+                self._wait_for_terminal(
+                    f"a2ui/surfaces/{record_id}/wait",
+                    terminal_statuses={"actioned", "cancelled", "deleted"},
+                    entity="A2UI surface",
+                ),
+                timeout=float(overall_timeout),
+            )
+        except TimeoutError as exc:
+            raise AskPanelActionTimeoutError(float(overall_timeout)) from exc
 
     async def cancel_a2ui_surface(self, record_id: str) -> None:
         try:

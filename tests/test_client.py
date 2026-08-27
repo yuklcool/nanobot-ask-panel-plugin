@@ -5,7 +5,12 @@ import json
 import httpx
 import pytest
 
-from nanobot_ask_panel.client import AskPanelClient, AskPanelError, AskPanelSettings
+from nanobot_ask_panel.client import (
+    AskPanelActionTimeoutError,
+    AskPanelClient,
+    AskPanelError,
+    AskPanelSettings,
+)
 
 
 def settings() -> AskPanelSettings:
@@ -106,6 +111,19 @@ async def test_publish_wait_and_cancel_a2ui_use_the_daemon_contract() -> None:
     assert result["message"]["action"]["name"] == "inspect_devices"
     assert waits == 2
     assert ("POST", "/api/a2ui/surfaces/a2ui-1/cancel") in calls
+
+
+@pytest.mark.asyncio
+async def test_a2ui_wait_has_an_overall_user_action_deadline() -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/a2ui/surfaces/a2ui-1/wait"
+        return httpx.Response(204)
+
+    async with AskPanelClient(settings(), transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(AskPanelActionTimeoutError, match="timed out") as exc_info:
+            await client.wait_for_a2ui_action("a2ui-1", timeout_seconds=0.01)
+
+    assert exc_info.value.timeout_seconds == 0.01
 
 
 @pytest.mark.asyncio

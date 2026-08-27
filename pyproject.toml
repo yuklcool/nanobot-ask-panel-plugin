@@ -1,6 +1,6 @@
 [project]
 name = "nanobot-ask-panel"
-version = "0.1.0"
+version = "0.2.0"
 description = "nanobot tools for Human-in-the-Loop interaction through AskPanel"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,7 +23,6 @@ dev = [
 ]
 
 [project.entry-points."nanobot.tools"]
-ask_panel_questions = "nanobot_ask_panel.tools:AskUserQuestionsTool"
 ask_panel_queue = "nanobot_ask_panel.tools:GetPanelQueueTool"
 ask_panel_a2ui = "nanobot_ask_panel.tools:RenderA2uiTool"
 

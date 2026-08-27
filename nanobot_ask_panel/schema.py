@@ -232,6 +232,15 @@ RENDER_A2UI_PARAMETERS = {
                 "agent. False for display-only cards."
             ),
         },
+        "action_timeout_seconds": {
+            "type": "number",
+            "minimum": 5,
+            "maximum": 3600,
+            "description": (
+                "Overall time to wait for the user Action when wait_for_action is true. "
+                "Defaults to ASK_PANEL_A2UI_ACTION_TIMEOUT_SECONDS (300 seconds)."
+            ),
+        },
         "replace": {
             "type": "boolean",
             "description": (

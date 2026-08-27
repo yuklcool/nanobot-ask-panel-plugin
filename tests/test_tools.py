@@ -8,7 +8,7 @@ import pytest
 from nanobot.agent.tools.base import ToolResult
 from nanobot.agent.tools.context import RequestContext, request_context
 
-from nanobot_ask_panel.client import AskPanelError
+from nanobot_ask_panel.client import AskPanelActionTimeoutError, AskPanelError
 from nanobot_ask_panel.tools import (
     AskUserQuestionsTool,
     GetPanelQueueTool,
@@ -24,6 +24,7 @@ class FakeClient:
         self.cancelled: list[tuple[str, str]] = []
         self.a2ui_published: list[dict[str, Any]] = []
         self.a2ui_cancelled: list[str] = []
+        self.a2ui_wait_timeouts: list[float | None] = []
         self.barrier = barrier
 
     async def __aenter__(self) -> FakeClient:
@@ -57,7 +58,13 @@ class FakeClient:
             "status": "active",
         }
 
-    async def wait_for_a2ui_action(self, record_id: str) -> dict[str, Any]:
+    async def wait_for_a2ui_action(
+        self,
+        record_id: str,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        self.a2ui_wait_timeouts.append(timeout_seconds)
         if self.barrier is not None:
             await self.barrier.wait()
         return {
@@ -326,6 +333,7 @@ async def test_a2ui_tool_routes_protocol_messages_and_returns_structured_action(
     assert client.a2ui_published[0]["routing"]["chatId"] == "chat-a"
     assert client.a2ui_published[0]["routing"]["turnId"] == "turn-a"
     assert client.a2ui_published[0]["source"]["tool"] == "render_a2ui"
+    assert client.a2ui_wait_timeouts == [None]
     assert json.loads(raw) == {
         "status": "actioned",
         "surfaceId": "offline-devices",
@@ -343,7 +351,12 @@ async def test_a2ui_tool_routes_protocol_messages_and_returns_structured_action(
 @pytest.mark.asyncio
 async def test_display_only_a2ui_returns_without_waiting() -> None:
     class NoWaitClient(FakeClient):
-        async def wait_for_a2ui_action(self, record_id: str) -> dict[str, Any]:
+        async def wait_for_a2ui_action(
+            self,
+            record_id: str,
+            *,
+            timeout_seconds: float | None = None,
+        ) -> dict[str, Any]:
             raise AssertionError(f"must not wait for {record_id}")
 
     client = NoWaitClient()
@@ -363,7 +376,12 @@ async def test_cancelled_a2ui_wait_cleans_up_the_surface() -> None:
     started = asyncio.Event()
 
     class BlockingA2uiClient(FakeClient):
-        async def wait_for_a2ui_action(self, record_id: str) -> dict[str, Any]:
+        async def wait_for_a2ui_action(
+            self,
+            record_id: str,
+            *,
+            timeout_seconds: float | None = None,
+        ) -> dict[str, Any]:
             started.set()
             await asyncio.Future()
             raise AssertionError("unreachable")
@@ -382,3 +400,33 @@ async def test_cancelled_a2ui_wait_cleans_up_the_surface() -> None:
         await task
 
     assert client.a2ui_cancelled == ["a2ui-chat-a"]
+
+
+@pytest.mark.asyncio
+async def test_a2ui_action_timeout_cancels_surface_and_resumes_nanobot() -> None:
+    class TimedOutClient(FakeClient):
+        async def wait_for_a2ui_action(
+            self,
+            record_id: str,
+            *,
+            timeout_seconds: float | None = None,
+        ) -> dict[str, Any]:
+            self.a2ui_wait_timeouts.append(timeout_seconds)
+            raise AskPanelActionTimeoutError(float(timeout_seconds or 300))
+
+    client = TimedOutClient()
+    tool = RenderA2uiTool(lambda: client)
+    with request_context(RequestContext(channel="websocket", chat_id="chat-a")):
+        raw = await tool.execute(
+            messages=a2ui_messages(),
+            wait_for_action=True,
+            action_timeout_seconds=30,
+        )
+
+    assert client.a2ui_wait_timeouts == [30]
+    assert client.a2ui_cancelled == ["a2ui-chat-a"]
+    assert json.loads(raw) == {
+        "status": "timed_out",
+        "surfaceId": "offline-devices",
+        "timeoutSeconds": 30.0,
+    }
