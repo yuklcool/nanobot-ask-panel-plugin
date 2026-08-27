@@ -124,12 +124,46 @@ class AskPanelClient:
         return result
 
     async def wait_until_done(self, form_id: str) -> dict[str, Any]:
+        return await self._wait_for_terminal(
+            f"forms/{form_id}/wait",
+            terminal_statuses={"answered", "cancelled", "expired"},
+            entity="form",
+        )
+
+    async def publish_a2ui(self, payload: dict[str, Any]) -> dict[str, Any]:
+        response = await self._request("POST", "a2ui/surfaces", json=payload)
+        result = _json_object(response)
+        surface_id = result.get("id")
+        if not isinstance(surface_id, str) or not surface_id:
+            raise AskPanelError("AskPanel A2UI response did not contain a record id")
+        return result
+
+    async def wait_for_a2ui_action(self, record_id: str) -> dict[str, Any]:
+        return await self._wait_for_terminal(
+            f"a2ui/surfaces/{record_id}/wait",
+            terminal_statuses={"actioned", "cancelled", "deleted"},
+            entity="A2UI surface",
+        )
+
+    async def cancel_a2ui_surface(self, record_id: str) -> None:
+        try:
+            await self._request("POST", f"a2ui/surfaces/{record_id}/cancel")
+        except (AskPanelError, httpx.HTTPError):
+            return
+
+    async def _wait_for_terminal(
+        self,
+        path: str,
+        *,
+        terminal_statuses: set[str],
+        entity: str,
+    ) -> dict[str, Any]:
         delay = self.settings.retry_delay_seconds
         while True:
             try:
                 response = await self._request(
                     "GET",
-                    f"forms/{form_id}/wait",
+                    path,
                     params={"timeout": self.settings.long_poll_seconds},
                 )
             except AskPanelTransportError:
@@ -149,9 +183,9 @@ class AskPanelClient:
                 continue
             result = _json_object(response)
             status = result.get("status")
-            if status in {"answered", "cancelled", "expired"}:
+            if status in terminal_statuses:
                 return result
-            raise AskPanelError(f"AskPanel returned unexpected form status: {status!r}")
+            raise AskPanelError(f"AskPanel returned unexpected {entity} status: {status!r}")
 
     async def cancel_form(self, form_id: str, reason: str) -> None:
         try:

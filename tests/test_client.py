@@ -52,6 +52,63 @@ async def test_create_wait_and_consume_use_the_daemon_contract() -> None:
 
 
 @pytest.mark.asyncio
+async def test_publish_wait_and_cancel_a2ui_use_the_daemon_contract() -> None:
+    waits = 0
+    calls: list[tuple[str, str]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal waits
+        calls.append((request.method, request.url.path))
+        assert request.headers["authorization"] == "Bearer secret"
+        if request.url.path == "/api/a2ui/surfaces" and request.method == "POST":
+            payload = json.loads(request.content)
+            assert payload["routing"]["chatId"] == "chat-a"
+            return httpx.Response(
+                201,
+                json={
+                    "id": "a2ui-1",
+                    "surfaceId": "offline-devices",
+                    "protocolVersion": "v0.9.1",
+                    "status": "active",
+                },
+            )
+        if request.url.path == "/api/a2ui/surfaces/a2ui-1/wait":
+            waits += 1
+            if waits == 1:
+                return httpx.Response(204)
+            return httpx.Response(
+                200,
+                json={
+                    "id": "a2ui-1",
+                    "surfaceId": "offline-devices",
+                    "status": "actioned",
+                    "message": {
+                        "version": "v0.9.1",
+                        "action": {
+                            "name": "inspect_devices",
+                            "surfaceId": "offline-devices",
+                            "sourceComponentId": "inspect",
+                            "timestamp": "2026-08-27T01:00:00.000Z",
+                            "context": {},
+                        },
+                    },
+                },
+            )
+        if request.url.path == "/api/a2ui/surfaces/a2ui-1/cancel":
+            return httpx.Response(200, json={"ok": True})
+        return httpx.Response(404)
+
+    async with AskPanelClient(settings(), transport=httpx.MockTransport(handler)) as client:
+        surface = await client.publish_a2ui({"routing": {"chatId": "chat-a"}, "messages": []})
+        result = await client.wait_for_a2ui_action(surface["id"])
+        await client.cancel_a2ui_surface(surface["id"])
+
+    assert result["message"]["action"]["name"] == "inspect_devices"
+    assert waits == 2
+    assert ("POST", "/api/a2ui/surfaces/a2ui-1/cancel") in calls
+
+
+@pytest.mark.asyncio
 async def test_permanent_http_errors_are_reported_without_retrying() -> None:
     calls = 0
 

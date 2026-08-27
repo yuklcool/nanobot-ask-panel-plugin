@@ -15,7 +15,11 @@ from nanobot.agent.tools import Tool, ToolResult
 from nanobot.agent.tools.context import current_request_context
 
 from .client import AskPanelClient, AskPanelError, AskPanelSettings
-from .schema import ASK_USER_QUESTIONS_PARAMETERS, GET_PANEL_QUEUE_PARAMETERS
+from .schema import (
+    ASK_USER_QUESTIONS_PARAMETERS,
+    GET_PANEL_QUEUE_PARAMETERS,
+    RENDER_A2UI_PARAMETERS,
+)
 
 ClientFactory = Callable[[], AskPanelClient]
 PanelOpener = Callable[[str], Any]
@@ -203,3 +207,93 @@ class GetPanelQueueTool(Tool):
             ensure_ascii=False,
             separators=(",", ":"),
         )
+
+
+class RenderA2uiTool(Tool):
+    """Publish A2UI v0.9.1 messages and optionally wait for one user action."""
+
+    def __init__(self, client_factory: ClientFactory | None = None) -> None:
+        self._client_factory = client_factory or AskPanelClient
+
+    @property
+    def name(self) -> str:
+        return "render_a2ui"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Render a trusted A2UI v0.9.1 surface inside the current chat. Use this only when "
+            "a card, structured layout, input, choice, or button materially improves the answer; "
+            "ordinary explanation remains Markdown. Every message must target one surfaceId and "
+            "use the official basic catalog. New surfaces start with createSurface. Set "
+            "wait_for_action=true when a Button or form decision must return to the agent, or "
+            "false for display-only UI. The current chat routing is injected automatically."
+        )
+
+    @property
+    def parameters(self) -> dict[str, Any]:
+        return RENDER_A2UI_PARAMETERS
+
+    async def execute(
+        self,
+        messages: list[dict[str, Any]] | None = None,
+        wait_for_action: bool = False,
+        replace: bool = False,
+        **_: Any,
+    ) -> str:
+        routing, context_error = _routing_context()
+        if context_error is not None:
+            return context_error
+
+        record_id: str | None = None
+        try:
+            async with self._client_factory() as client:
+                surface = await client.publish_a2ui(
+                    {
+                        "routing": routing,
+                        "source": {"agent": "nanobot", "tool": self.name},
+                        "messages": messages or [],
+                        "replace": bool(replace),
+                    }
+                )
+                record_id = surface["id"]
+                if not wait_for_action or surface.get("status") == "deleted":
+                    payload = {
+                        "status": "deleted" if surface.get("status") == "deleted" else "rendered",
+                        "surfaceId": surface.get("surfaceId"),
+                        "protocolVersion": surface.get("protocolVersion"),
+                    }
+                    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+                try:
+                    result = await client.wait_for_a2ui_action(record_id)
+                except asyncio.CancelledError:
+                    try:
+                        await asyncio.wait_for(client.cancel_a2ui_surface(record_id), timeout=2.0)
+                    except (TimeoutError, asyncio.CancelledError):
+                        pass
+                    raise
+                except AskPanelError:
+                    await client.cancel_a2ui_surface(record_id)
+                    raise
+        except AskPanelError as exc:
+            return ToolResult.error(f"AskPanel A2UI interaction failed: {exc}")
+        except ValueError as exc:
+            return ToolResult.error(f"AskPanel configuration is invalid: {exc}")
+
+        status = result.get("status")
+        if status == "actioned":
+            message = result.get("message")
+            action = message.get("action") if isinstance(message, dict) else None
+            payload = {
+                "status": "actioned",
+                "surfaceId": result.get("surfaceId"),
+                "action": action or {},
+            }
+            if "dataModel" in result:
+                payload["dataModel"] = result["dataModel"]
+        elif status in {"cancelled", "deleted"}:
+            payload = {"status": status, "surfaceId": result.get("surfaceId")}
+        else:
+            return ToolResult.error(f"AskPanel returned an unexpected A2UI status: {status!r}")
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))

@@ -3,16 +3,19 @@
 Native nanobot 0.3.x Tool Plugin for the
 [nanobot Ask Panel interaction daemon](https://github.com/yuklcool/nanobot-ask-panel). It adds
 structured Human-in-the-Loop forms and a chat-scoped notes/attachments inbox without modifying
-nanobot source.
+nanobot source. It also provides a separate A2UI v0.9.1 output channel for interactive UI while
+ordinary nanobot answers remain Markdown.
 
 The plugin exposes these LLM-visible tools:
 
 - `ask_user_questions`: create a structured form for the current chat and wait for its terminal
 	result;
 - `get_panel_queue`: atomically consume notes and attachment metadata sent from the current chat's
-	browser panel.
+	browser panel;
+- `render_a2ui`: publish trusted Basic Catalog A2UI messages into the current chat and optionally
+	wait for one structured user Action.
 
-`chatId` is intentionally absent from both LLM Tool schemas. The plugin obtains routing from
+`chatId` is intentionally absent from all LLM Tool schemas. The plugin obtains routing from
 nanobot's active `RequestContext`, so a model cannot choose another chat partition.
 
 ## Requirements
@@ -100,6 +103,7 @@ Expected output:
 ```text
 ask_panel_questions -> ask_user_questions
 ask_panel_queue -> get_panel_queue
+ask_panel_a2ui -> render_a2ui
 ```
 
 The names on the left are Python packaging identifiers. The names on the right are the actual
@@ -128,8 +132,8 @@ AskPanel daemon. Manage that data separately on the daemon host when required.
 
 ## Routing contract
 
-Both tools require an active nanobot request context and a non-empty `chat_id`. The form Tool sends
-this routing metadata to the daemon:
+All tools require an active nanobot request context and a non-empty `chat_id`. Interactive tools
+send this routing metadata to the daemon:
 
 | nanobot `RequestContext` | Daemon routing field |
 | --- | --- |
@@ -140,7 +144,7 @@ this routing metadata to the daemon:
 | `turn_id` | `turnId` |
 
 Only `chatId` is required by the daemon. The remaining values are persisted for traceability and
-are not exposed in the browser-safe form representation.
+are not exposed in browser-safe form or A2UI representations.
 
 ## `ask_user_questions`
 
@@ -197,6 +201,67 @@ If the nanobot task is cancelled, the plugin makes a best-effort request to canc
 form. If waiting fails permanently after form creation, it also attempts to cancel that form
 before returning a Tool error.
 
+## `render_a2ui`
+
+Use this Tool only for UI that benefits from structure or interaction. Keep explanations in the
+normal Markdown response. New surfaces use A2UI v0.9.1, start with `createSurface`, and use the
+official trusted Basic Catalog:
+
+```json
+{
+  "messages": [
+    {
+      "version": "v0.9.1",
+      "createSurface": {
+        "surfaceId": "offline-devices",
+        "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+        "sendDataModel": true
+      }
+    },
+    {
+      "version": "v0.9.1",
+      "updateComponents": {
+        "surfaceId": "offline-devices",
+        "components": [
+          {"id": "root", "component": "Column", "children": ["title", "inspect"]},
+          {"id": "title", "component": "Text", "text": "发现 12 个离线设备"},
+          {
+            "id": "inspect",
+            "component": "Button",
+            "child": "inspect-label",
+            "action": {"event": {"name": "inspect_devices", "context": {"road": "海八路"}}}
+          },
+          {"id": "inspect-label", "component": "Text", "text": "查看设备"}
+        ]
+      }
+    }
+  ],
+  "wait_for_action": true,
+  "replace": false
+}
+```
+
+`wait_for_action=false` returns immediately with `{"status":"rendered",...}`. With
+`wait_for_action=true`, the Tool long-polls until the renderer returns one standard A2UI Action:
+
+```json
+{
+  "status": "actioned",
+  "surfaceId": "offline-devices",
+  "action": {
+    "name": "inspect_devices",
+    "surfaceId": "offline-devices",
+    "sourceComponentId": "inspect",
+    "timestamp": "...",
+    "context": {"road": "海八路"}
+  },
+  "dataModel": {"version": "v0.9.1", "surfaces": {}}
+}
+```
+
+Append updates omit `createSurface`; set `replace=true` to rebuild an existing surface. If the
+nanobot turn is cancelled while waiting, the plugin makes a best-effort surface cancellation.
+
 ## `get_panel_queue`
 
 This Tool takes no parameters. It consumes only rows for the current context's `chat_id`, and each
@@ -245,5 +310,6 @@ ruff check .
 python -m pip wheel . --no-deps --wheel-dir dist
 ```
 
-The tests cover settings validation, HTTP errors, temporary wait retries, form cancellation,
-RequestContext routing, Tool result shaping, queue isolation inputs, and missing-context errors.
+The tests cover settings validation, HTTP errors, temporary wait retries, form/A2UI cancellation,
+RequestContext routing, Tool result shaping, A2UI Action return, queue isolation inputs, and
+missing-context errors.

@@ -9,7 +9,12 @@ from nanobot.agent.tools.base import ToolResult
 from nanobot.agent.tools.context import RequestContext, request_context
 
 from nanobot_ask_panel.client import AskPanelError
-from nanobot_ask_panel.tools import AskUserQuestionsTool, GetPanelQueueTool, _panel_url
+from nanobot_ask_panel.tools import (
+    AskUserQuestionsTool,
+    GetPanelQueueTool,
+    RenderA2uiTool,
+    _panel_url,
+)
 
 
 class FakeClient:
@@ -17,6 +22,8 @@ class FakeClient:
         self.created: list[dict[str, Any]] = []
         self.consumed: list[str] = []
         self.cancelled: list[tuple[str, str]] = []
+        self.a2ui_published: list[dict[str, Any]] = []
+        self.a2ui_cancelled: list[str] = []
         self.barrier = barrier
 
     async def __aenter__(self) -> FakeClient:
@@ -40,6 +47,38 @@ class FakeClient:
     async def consume_queue(self, chat_id: str) -> list[dict[str, Any]]:
         self.consumed.append(chat_id)
         return [{"type": "text", "text": f"from-{chat_id}"}]
+
+    async def publish_a2ui(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self.a2ui_published.append(payload)
+        return {
+            "id": f"a2ui-{payload['routing']['chatId']}",
+            "surfaceId": payload["messages"][0]["createSurface"]["surfaceId"],
+            "protocolVersion": payload["messages"][0]["version"],
+            "status": "active",
+        }
+
+    async def wait_for_a2ui_action(self, record_id: str) -> dict[str, Any]:
+        if self.barrier is not None:
+            await self.barrier.wait()
+        return {
+            "id": record_id,
+            "surfaceId": "offline-devices",
+            "status": "actioned",
+            "message": {
+                "version": "v0.9.1",
+                "action": {
+                    "name": "inspect_devices",
+                    "surfaceId": "offline-devices",
+                    "sourceComponentId": "inspect",
+                    "timestamp": "2026-08-27T01:00:00.000Z",
+                    "context": {"road": "海八路"},
+                },
+            },
+            "dataModel": {"version": "v0.9.1", "surfaces": {}},
+        }
+
+    async def cancel_a2ui_surface(self, record_id: str) -> None:
+        self.a2ui_cancelled.append(record_id)
 
 
 def test_panel_url_uses_daemon_origin_and_encodes_chat_id(monkeypatch) -> None:
@@ -238,3 +277,108 @@ async def test_permanent_wait_failure_cancels_the_orphaned_form() -> None:
     assert isinstance(result, ToolResult)
     assert result.is_error is True
     assert client.cancelled == [("form-chat-a", "nanobot_wait_failed")]
+
+
+def a2ui_messages() -> list[dict[str, Any]]:
+    return [
+        {
+            "version": "v0.9.1",
+            "createSurface": {
+                "surfaceId": "offline-devices",
+                "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+                "sendDataModel": True,
+            },
+        },
+        {
+            "version": "v0.9.1",
+            "updateComponents": {
+                "surfaceId": "offline-devices",
+                "components": [
+                    {"id": "root", "component": "Column", "children": ["title", "inspect"]},
+                    {"id": "title", "component": "Text", "text": "12 devices offline"},
+                    {
+                        "id": "inspect",
+                        "component": "Button",
+                        "child": "inspect-label",
+                        "action": {
+                            "event": {
+                                "name": "inspect_devices",
+                                "context": {"road": "海八路"},
+                            }
+                        },
+                    },
+                    {"id": "inspect-label", "component": "Text", "text": "Inspect"},
+                ],
+            },
+        },
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a2ui_tool_routes_protocol_messages_and_returns_structured_action() -> None:
+    client = FakeClient()
+    tool = RenderA2uiTool(lambda: client)
+
+    with request_context(RequestContext(channel="websocket", chat_id="chat-a", turn_id="turn-a")):
+        raw = await tool.execute(messages=a2ui_messages(), wait_for_action=True)
+
+    assert "chatId" not in tool.parameters["properties"]
+    assert client.a2ui_published[0]["routing"]["chatId"] == "chat-a"
+    assert client.a2ui_published[0]["routing"]["turnId"] == "turn-a"
+    assert client.a2ui_published[0]["source"]["tool"] == "render_a2ui"
+    assert json.loads(raw) == {
+        "status": "actioned",
+        "surfaceId": "offline-devices",
+        "action": {
+            "name": "inspect_devices",
+            "surfaceId": "offline-devices",
+            "sourceComponentId": "inspect",
+            "timestamp": "2026-08-27T01:00:00.000Z",
+            "context": {"road": "海八路"},
+        },
+        "dataModel": {"version": "v0.9.1", "surfaces": {}},
+    }
+
+
+@pytest.mark.asyncio
+async def test_display_only_a2ui_returns_without_waiting() -> None:
+    class NoWaitClient(FakeClient):
+        async def wait_for_a2ui_action(self, record_id: str) -> dict[str, Any]:
+            raise AssertionError(f"must not wait for {record_id}")
+
+    client = NoWaitClient()
+    tool = RenderA2uiTool(lambda: client)
+    with request_context(RequestContext(channel="websocket", chat_id="chat-a")):
+        raw = await tool.execute(messages=a2ui_messages(), wait_for_action=False)
+
+    assert json.loads(raw) == {
+        "status": "rendered",
+        "surfaceId": "offline-devices",
+        "protocolVersion": "v0.9.1",
+    }
+
+
+@pytest.mark.asyncio
+async def test_cancelled_a2ui_wait_cleans_up_the_surface() -> None:
+    started = asyncio.Event()
+
+    class BlockingA2uiClient(FakeClient):
+        async def wait_for_a2ui_action(self, record_id: str) -> dict[str, Any]:
+            started.set()
+            await asyncio.Future()
+            raise AssertionError("unreachable")
+
+    client = BlockingA2uiClient()
+    tool = RenderA2uiTool(lambda: client)
+
+    async def execute() -> str:
+        with request_context(RequestContext(channel="websocket", chat_id="chat-a")):
+            return await tool.execute(messages=a2ui_messages(), wait_for_action=True)
+
+    task = asyncio.create_task(execute())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert client.a2ui_cancelled == ["a2ui-chat-a"]
