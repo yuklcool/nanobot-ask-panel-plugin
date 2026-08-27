@@ -132,8 +132,9 @@ AskPanel daemon. Manage that data separately on the daemon host when required.
 
 ## Routing contract
 
-All tools require an active nanobot request context and a non-empty `chat_id`. Interactive tools
-send this routing metadata to the daemon:
+All tools require an active nanobot request context and a non-empty `chat_id`. The interactive
+tools send
+this routing metadata to the daemon:
 
 | nanobot `RequestContext` | Daemon routing field |
 | --- | --- |
