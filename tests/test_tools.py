@@ -466,6 +466,9 @@ async def test_a2ui_tool_routes_protocol_messages_and_returns_structured_action(
         raw = await tool.execute(messages=a2ui_messages(), wait_for_action=True)
 
     assert "chatId" not in tool.parameters["properties"]
+    assert "previous interaction history remains visible" in (
+        tool.parameters["properties"]["replace"]["description"]
+    )
     assert client.a2ui_published[0]["routing"]["chatId"] == "chat-a"
     assert client.a2ui_published[0]["routing"]["turnId"] == "turn-a"
     assert client.a2ui_published[0]["source"]["tool"] == "render_a2ui"

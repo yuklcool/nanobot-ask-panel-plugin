@@ -662,8 +662,10 @@ RENDER_A2UI_PARAMETERS = {
         "replace": {
             "type": "boolean",
             "description": (
-                "Replace an existing stream with the same surfaceId. Use false to append only "
-                "updateComponents, updateDataModel, or deleteSurface messages."
+                "Start a new interaction instance with a fresh record, even when reusing the "
+                "same surfaceId; previous interaction history remains visible. Use false only "
+                "to append updateComponents, updateDataModel, or deleteSurface messages to the "
+                "latest interaction instance."
             ),
             "default": False,
         },

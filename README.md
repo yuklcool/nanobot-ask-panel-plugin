@@ -210,8 +210,9 @@ the overall action deadline is reached:
 }
 ```
 
-Append updates omit `createSurface`; set `replace=true` to rebuild an existing surface. If the
-nanobot turn is cancelled while waiting, the plugin makes a best-effort surface cancellation.
+Append updates omit `createSurface`; set `replace=true` to start a new interaction instance when
+reusing a `surfaceId`. The previous interaction and its terminal result remain visible in chat.
+If the nanobot turn is cancelled while waiting, the plugin makes a best-effort surface cancellation.
 If the user does not act within `action_timeout_seconds` (or the 300-second environment default),
 the plugin cancels the Surface and returns:
 

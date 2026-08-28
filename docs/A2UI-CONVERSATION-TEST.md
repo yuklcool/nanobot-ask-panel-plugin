@@ -121,7 +121,8 @@ Repeat the prompt but do not click. After 60 seconds:
    ```
 
 Nanobot should tell the user that the operation timed out and invite them to request the action
-again. To reuse the same `surfaceId`, publish the complete stream with `replace=true`.
+again. To reuse the same `surfaceId`, publish the complete stream with `replace=true`; this starts
+a new interaction record while the timed-out record remains visible in chat history.
 
 The environment default is `ASK_PANEL_A2UI_ACTION_TIMEOUT_SECONDS=300`. A Tool call can override it
 from 5 to 3600 seconds. `ASK_PANEL_LONG_POLL_SECONDS=25` controls only each HTTP long-poll window;
