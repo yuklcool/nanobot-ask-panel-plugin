@@ -107,6 +107,18 @@ ask_panel_a2ui -> render_a2ui
 The names on the left are Python packaging identifiers. The names on the right are the actual
 Tool names registered with nanobot and presented to the model.
 
+## Nanobot agent skill
+
+The repository includes a Nanobot skill that defines when an agent should use normal Markdown and
+when it should call `render_a2ui`:
+
+- [`skills/render-a2ui/SKILL.md`](skills/render-a2ui/SKILL.md)
+
+Install it into the Nanobot workspace as `skills/render-a2ui/SKILL.md`. The skill requires normal
+answers, analysis, evidence, and final summaries to remain Markdown. It routes actionable
+recommendations, choices, confirmations, and structured input to A2UI, including the correct
+`wait_for_action` and interaction-history behavior.
+
 ## Uninstall
 
 Use the same Python interpreter or activated virtual environment that runs nanobot:

@@ -27,7 +27,11 @@ Send this exact message in the Vanna chat:
 不要只用 Markdown。请调用 render_a2ui，在当前聊天中显示一个确认卡片，内容为“是否继续分析示例道路的离线设备？”，提供“继续分析”按钮，并等待我点击后再继续。等待时间设置为 60 秒。
 ```
 
-For consistent behavior across conversations, add this rule to nanobot's system prompt:
+For consistent behavior across conversations, install
+[`skills/render-a2ui/SKILL.md`](../skills/render-a2ui/SKILL.md) in the Nanobot workspace. Its
+frontmatter lets Nanobot discover the full Markdown/A2UI routing policy when recommendations,
+choices, confirmations, or structured input are needed. The following is only the compact core
+rule:
 
 ```text
 当用户明确要求按钮、表单、卡片或确认操作时，必须调用 render_a2ui；不要使用 Markdown 文本模拟按钮。普通解释继续使用 Markdown。
