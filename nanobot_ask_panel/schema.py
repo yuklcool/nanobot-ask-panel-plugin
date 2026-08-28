@@ -97,7 +97,78 @@ A2UI_VERSION_SCHEMA = {
     "enum": ["v0.9.1", "v0.9"],
     "description": "Use v0.9.1 for new surfaces; v0.9 is accepted for compatibility.",
 }
-A2UI_COMPONENT_SCHEMA = {
+A2UI_ACTION_SCHEMA = {
+    "type": "object",
+    "oneOf": [
+        {
+            "additionalProperties": False,
+            "required": ["event"],
+            "properties": {
+                "event": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["name"],
+                    "properties": {
+                        "name": {"type": "string", "minLength": 1, "maxLength": 128},
+                        "context": {"type": "object"},
+                    },
+                }
+            },
+        },
+        {
+            "additionalProperties": False,
+            "required": ["functionCall"],
+            "properties": {
+                "functionCall": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["call"],
+                    "properties": {
+                        "call": {"type": "string", "minLength": 1, "maxLength": 128},
+                        "args": {"type": "object"},
+                        "returnType": {
+                            "type": "string",
+                            "enum": [
+                                "string",
+                                "number",
+                                "boolean",
+                                "array",
+                                "object",
+                                "any",
+                                "void",
+                            ],
+                        },
+                    },
+                }
+            },
+        },
+    ],
+}
+A2UI_BUTTON_COMPONENT_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["id", "component", "child", "action"],
+    "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "component": {"const": "Button"},
+        "child": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": (
+                "ID of a separate Text or Icon component. Never put button text in a text field."
+            ),
+        },
+        "variant": {"type": "string", "enum": ["default", "primary", "borderless"]},
+        "action": A2UI_ACTION_SCHEMA,
+        "accessibility": {"type": "object"},
+        "weight": {"type": "number"},
+        "checks": {"type": "array"},
+        "isValid": {"type": "boolean"},
+        "validationErrors": {"type": "array", "items": {"type": "string"}},
+    },
+}
+A2UI_OTHER_COMPONENT_SCHEMA = {
     "type": "object",
     "required": ["id", "component"],
     "properties": {
@@ -111,7 +182,6 @@ A2UI_COMPONENT_SCHEMA = {
             "type": "string",
             "enum": [
                 "AudioPlayer",
-                "Button",
                 "Card",
                 "CheckBox",
                 "ChoicePicker",
@@ -132,6 +202,9 @@ A2UI_COMPONENT_SCHEMA = {
         },
     },
     "additionalProperties": True,
+}
+A2UI_COMPONENT_SCHEMA = {
+    "oneOf": [A2UI_BUTTON_COMPONENT_SCHEMA, A2UI_OTHER_COMPONENT_SCHEMA],
 }
 A2UI_MESSAGE_SCHEMA = {
     "type": "object",
@@ -222,7 +295,9 @@ RENDER_A2UI_PARAMETERS = {
             "items": A2UI_MESSAGE_SCHEMA,
             "description": (
                 "Ordered A2UI v0.9.1 messages. A new or replaced surface must start with "
-                "createSurface, followed by updateComponents and/or updateDataModel."
+                "createSurface, followed by updateComponents and/or updateDataModel. A Button "
+                "must reference a separate Text child and use action.event.name; never use the "
+                "unsupported text plus action.name shorthand."
             ),
         },
         "wait_for_action": {

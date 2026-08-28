@@ -78,6 +78,67 @@ def _routing_context() -> tuple[dict[str, Any] | None, ToolResult | None]:
     }, None
 
 
+def _a2ui_messages_error(
+    messages: list[dict[str, Any]] | None,
+    *,
+    replace: bool,
+) -> str | None:
+    if not isinstance(messages, list) or not messages:
+        return "messages must contain at least one A2UI message"
+
+    component_ids: set[str] = set()
+    buttons: list[tuple[int, int, str, str]] = []
+    for message_index, message in enumerate(messages):
+        if not isinstance(message, dict):
+            return f"messages[{message_index}] must be an object"
+        update = message.get("updateComponents")
+        if update is None:
+            continue
+        if not isinstance(update, dict) or not isinstance(update.get("components"), list):
+            return f"messages[{message_index}].updateComponents.components must be an array"
+        for component_index, component in enumerate(update["components"]):
+            path = f"messages[{message_index}].updateComponents.components[{component_index}]"
+            if not isinstance(component, dict):
+                return f"{path} must be an object"
+            component_id = component.get("id")
+            if isinstance(component_id, str) and component_id:
+                component_ids.add(component_id)
+            if component.get("component") != "Button":
+                continue
+            if "text" in component:
+                return f"{path}.text is not valid for Button; use a separate Text child"
+            child = component.get("child")
+            if not isinstance(child, str) or not child:
+                return f"{path}.child must reference a separate Text or Icon component"
+            action = component.get("action")
+            if not isinstance(action, dict):
+                return f"{path}.action must contain event.name or functionCall.call"
+            if set(action) == {"event"}:
+                event = action["event"]
+                if not isinstance(event, dict) or not isinstance(event.get("name"), str) or not event["name"]:
+                    return f"{path}.action.event.name is required"
+            elif set(action) == {"functionCall"}:
+                function_call = action["functionCall"]
+                if (
+                    not isinstance(function_call, dict)
+                    or not isinstance(function_call.get("call"), str)
+                    or not function_call["call"]
+                ):
+                    return f"{path}.action.functionCall.call is required"
+            else:
+                return f"{path}.action must contain exactly one of event or functionCall"
+            buttons.append((message_index, component_index, str(component_id or ""), child))
+
+    first_message = messages[0]
+    creates_surface = isinstance(first_message, dict) and "createSurface" in first_message
+    if replace or creates_surface:
+        for message_index, component_index, component_id, child in buttons:
+            if child not in component_ids:
+                path = f"messages[{message_index}].updateComponents.components[{component_index}]"
+                return f"{path}.child references missing component {child!r} for Button {component_id!r}"
+    return None
+
+
 class AskUserQuestionsTool(Tool):
     """Create a browser form for the current chat and await its terminal state."""
 
@@ -228,7 +289,9 @@ class RenderA2uiTool(Tool):
             "use the official basic catalog. New surfaces start with createSurface. Set "
             "wait_for_action=true when a Button or form decision must return to the agent, or "
             "false for display-only UI. Interactive waits time out and cancel the Surface instead "
-            "of blocking forever. The current chat routing is injected automatically."
+            "of blocking forever. A labeled Button must reference a separate Text child and its "
+            "action must be {\"event\": {\"name\": \"...\"}}; never use Button.text or "
+            "action.name. The current chat routing is injected automatically."
         )
 
     @property
@@ -246,6 +309,9 @@ class RenderA2uiTool(Tool):
         routing, context_error = _routing_context()
         if context_error is not None:
             return context_error
+        messages_error = _a2ui_messages_error(messages, replace=bool(replace))
+        if messages_error is not None:
+            return ToolResult.error(f"Invalid A2UI messages: {messages_error}")
 
         record_id: str | None = None
         surface_id: str | None = None
@@ -255,7 +321,7 @@ class RenderA2uiTool(Tool):
                     {
                         "routing": routing,
                         "source": {"agent": "nanobot", "tool": self.name},
-                        "messages": messages or [],
+                        "messages": messages,
                         "replace": bool(replace),
                     }
                 )

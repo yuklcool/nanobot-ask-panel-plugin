@@ -372,6 +372,61 @@ async def test_display_only_a2ui_returns_without_waiting() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a2ui_tool_rejects_button_text_before_publish() -> None:
+    client = FakeClient()
+    tool = RenderA2uiTool(lambda: client)
+    messages = a2ui_messages()
+    messages[1]["updateComponents"]["components"][2] = {
+        "id": "inspect",
+        "component": "Button",
+        "text": "Inspect",
+        "action": {"name": "inspect_devices"},
+    }
+
+    with request_context(RequestContext(channel="websocket", chat_id="chat-a")):
+        result = await tool.execute(messages=messages, wait_for_action=True)
+
+    assert isinstance(result, ToolResult)
+    assert result.is_error is True
+    assert "separate Text child" in str(result)
+    assert client.a2ui_published == []
+
+
+@pytest.mark.asyncio
+async def test_a2ui_tool_rejects_flat_button_action_before_publish() -> None:
+    client = FakeClient()
+    tool = RenderA2uiTool(lambda: client)
+    messages = a2ui_messages()
+    messages[1]["updateComponents"]["components"][2]["action"] = {
+        "name": "inspect_devices"
+    }
+
+    with request_context(RequestContext(channel="websocket", chat_id="chat-a")):
+        result = await tool.execute(messages=messages, wait_for_action=True)
+
+    assert isinstance(result, ToolResult)
+    assert result.is_error is True
+    assert "exactly one of event or functionCall" in str(result)
+    assert client.a2ui_published == []
+
+
+@pytest.mark.asyncio
+async def test_a2ui_tool_rejects_missing_button_child_component_before_publish() -> None:
+    client = FakeClient()
+    tool = RenderA2uiTool(lambda: client)
+    messages = a2ui_messages()
+    messages[1]["updateComponents"]["components"][2]["child"] = "missing-label"
+
+    with request_context(RequestContext(channel="websocket", chat_id="chat-a")):
+        result = await tool.execute(messages=messages, wait_for_action=True)
+
+    assert isinstance(result, ToolResult)
+    assert result.is_error is True
+    assert "references missing component" in str(result)
+    assert client.a2ui_published == []
+
+
+@pytest.mark.asyncio
 async def test_cancelled_a2ui_wait_cleans_up_the_surface() -> None:
     started = asyncio.Event()
 
