@@ -11,11 +11,14 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import best_match
 from nanobot.agent.tools import Tool, ToolResult
 from nanobot.agent.tools.context import current_request_context
 
 from .client import AskPanelActionTimeoutError, AskPanelClient, AskPanelError, AskPanelSettings
 from .schema import (
+    A2UI_MESSAGES_SCHEMA,
     ASK_USER_QUESTIONS_PARAMETERS,
     GET_PANEL_QUEUE_PARAMETERS,
     RENDER_A2UI_PARAMETERS,
@@ -25,6 +28,8 @@ ClientFactory = Callable[[], AskPanelClient]
 PanelOpener = Callable[[str], Any]
 
 logger = logging.getLogger(__name__)
+
+_A2UI_MESSAGES_VALIDATOR = Draft202012Validator(A2UI_MESSAGES_SCHEMA)
 
 
 def _panel_url(chat_id: str) -> str:
@@ -86,8 +91,7 @@ def _a2ui_messages_error(
     if not isinstance(messages, list) or not messages:
         return "messages must contain at least one A2UI message"
 
-    component_ids: set[str] = set()
-    buttons: list[tuple[int, int, str, str]] = []
+    components_by_id: dict[str, tuple[str, str, dict[str, Any]]] = {}
     for message_index, message in enumerate(messages):
         if not isinstance(message, dict):
             return f"messages[{message_index}] must be an object"
@@ -101,41 +105,112 @@ def _a2ui_messages_error(
             if not isinstance(component, dict):
                 return f"{path} must be an object"
             component_id = component.get("id")
-            if isinstance(component_id, str) and component_id:
-                component_ids.add(component_id)
-            if component.get("component") != "Button":
-                continue
-            if "text" in component:
-                return f"{path}.text is not valid for Button; use a separate Text child"
-            child = component.get("child")
-            if not isinstance(child, str) or not child:
-                return f"{path}.child must reference a separate Text or Icon component"
-            action = component.get("action")
-            if not isinstance(action, dict):
-                return f"{path}.action must contain event.name or functionCall.call"
-            if set(action) == {"event"}:
-                event = action["event"]
-                if not isinstance(event, dict) or not isinstance(event.get("name"), str) or not event["name"]:
-                    return f"{path}.action.event.name is required"
-            elif set(action) == {"functionCall"}:
-                function_call = action["functionCall"]
-                if (
-                    not isinstance(function_call, dict)
-                    or not isinstance(function_call.get("call"), str)
-                    or not function_call["call"]
-                ):
-                    return f"{path}.action.functionCall.call is required"
-            else:
-                return f"{path}.action must contain exactly one of event or functionCall"
-            buttons.append((message_index, component_index, str(component_id or ""), child))
+            component_type = component.get("component")
+            if (
+                isinstance(component_id, str)
+                and component_id
+                and isinstance(component_type, str)
+            ):
+                components_by_id[component_id] = (component_type, path, component)
+            if component_type == "Button":
+                if "text" in component:
+                    return f"{path}.text is not valid for Button; use a separate Text child"
+                child = component.get("child")
+                if not isinstance(child, str) or not child:
+                    return f"{path}.child must reference a separate Text or Icon component"
+                action = component.get("action")
+                if not isinstance(action, dict):
+                    return f"{path}.action must contain event.name or functionCall.call"
+                if set(action) == {"event"}:
+                    event = action["event"]
+                    if (
+                        not isinstance(event, dict)
+                        or not isinstance(event.get("name"), str)
+                        or not event["name"]
+                    ):
+                        return f"{path}.action.event.name is required"
+                elif set(action) == {"functionCall"}:
+                    function_call = action["functionCall"]
+                    if (
+                        not isinstance(function_call, dict)
+                        or not isinstance(function_call.get("call"), str)
+                        or not function_call["call"]
+                    ):
+                        return f"{path}.action.functionCall.call is required"
+                else:
+                    return f"{path}.action must contain exactly one of event or functionCall"
+
+    schema_error = best_match(_A2UI_MESSAGES_VALIDATOR.iter_errors(messages))
+    if schema_error is not None:
+        error_path = "messages"
+        for part in schema_error.absolute_path:
+            error_path += f"[{part}]" if isinstance(part, int) else f".{part}"
+        return f"{error_path}: {schema_error.message}"
 
     first_message = messages[0]
     creates_surface = isinstance(first_message, dict) and "createSurface" in first_message
     if replace or creates_surface:
-        for message_index, component_index, component_id, child in buttons:
-            if child not in component_ids:
-                path = f"messages[{message_index}].updateComponents.components[{component_index}]"
-                return f"{path}.child references missing component {child!r} for Button {component_id!r}"
+        component_types = {
+            component_id: component_type
+            for component_id, (component_type, _, _) in components_by_id.items()
+        }
+        references: list[tuple[str, str, str, str]] = []
+        for component_id, (component_type, path, component) in components_by_id.items():
+            if component_type in {"Button", "Card"}:
+                references.append((f"{path}.child", component["child"], component_type, component_id))
+            elif component_type == "Modal":
+                for property_name in ("trigger", "content"):
+                    references.append(
+                        (
+                            f"{path}.{property_name}",
+                            component[property_name],
+                            component_type,
+                            component_id,
+                        )
+                    )
+            elif component_type in {"Row", "Column", "List"}:
+                children = component["children"]
+                if isinstance(children, list):
+                    for child_index, child in enumerate(children):
+                        references.append(
+                            (
+                                f"{path}.children[{child_index}]",
+                                child,
+                                component_type,
+                                component_id,
+                            )
+                        )
+                else:
+                    references.append(
+                        (
+                            f"{path}.children.componentId",
+                            children["componentId"],
+                            component_type,
+                            component_id,
+                        )
+                    )
+            elif component_type == "Tabs":
+                for tab_index, tab in enumerate(component["tabs"]):
+                    references.append(
+                        (
+                            f"{path}.tabs[{tab_index}].child",
+                            tab["child"],
+                            component_type,
+                            component_id,
+                        )
+                    )
+
+        for path, child, component_type, component_id in references:
+            if child not in component_types:
+                return (
+                    f"{path} references missing component {child!r} "
+                    f"for {component_type} {component_id!r}"
+                )
+            if component_type == "Button" and component_types[child] not in {"Text", "Icon"}:
+                return (
+                    f"{path} must reference a Text or Icon component; "
+                    f"{child!r} is {component_types[child]}"
+                )
     return None
 
 
@@ -285,8 +360,10 @@ class RenderA2uiTool(Tool):
         return (
             "Render a trusted A2UI v0.9.1 surface inside the current chat. Use this only when "
             "a card, structured layout, input, choice, or button materially improves the answer; "
-            "ordinary explanation remains Markdown. Every message must target one surfaceId and "
-            "use the official basic catalog. New surfaces start with createSurface. Set "
+            "ordinary explanation remains Markdown. The tool schema fully describes all 18 "
+            "components in the official Basic Catalog, including layouts, media, inputs, and "
+            "dynamic data bindings. Every message must target one surfaceId and use the official "
+            "basic catalog. New surfaces start with createSurface. Set "
             "wait_for_action=true when a Button or form decision must return to the agent, or "
             "false for display-only UI. Interactive waits time out and cancel the Surface instead "
             "of blocking forever. A labeled Button must reference a separate Text child and its "

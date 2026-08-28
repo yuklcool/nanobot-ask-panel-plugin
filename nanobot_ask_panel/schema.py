@@ -97,6 +97,91 @@ A2UI_VERSION_SCHEMA = {
     "enum": ["v0.9.1", "v0.9"],
     "description": "Use v0.9.1 for new surfaces; v0.9 is accepted for compatibility.",
 }
+A2UI_COMPONENT_ID_SCHEMA = {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 128,
+    "description": "ID of another component in this surface.",
+}
+A2UI_DATA_BINDING_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["path"],
+    "properties": {
+        "path": {
+            "type": "string",
+            "description": "JSON Pointer path to a value in the surface data model.",
+        }
+    },
+}
+A2UI_FUNCTION_CALL_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["call", "args"],
+    "properties": {
+        "call": {"type": "string", "minLength": 1, "maxLength": 128},
+        "args": {"type": "object"},
+        "returnType": {
+            "type": "string",
+            "enum": ["string", "number", "boolean", "array", "object", "any", "void"],
+        },
+    },
+}
+A2UI_DYNAMIC_STRING_SCHEMA = {
+    "oneOf": [
+        {"type": "string"},
+        A2UI_DATA_BINDING_SCHEMA,
+        A2UI_FUNCTION_CALL_SCHEMA,
+    ]
+}
+A2UI_DYNAMIC_NUMBER_SCHEMA = {
+    "oneOf": [
+        {"type": "number"},
+        A2UI_DATA_BINDING_SCHEMA,
+        A2UI_FUNCTION_CALL_SCHEMA,
+    ]
+}
+A2UI_DYNAMIC_BOOLEAN_SCHEMA = {
+    "oneOf": [
+        {"type": "boolean"},
+        A2UI_DATA_BINDING_SCHEMA,
+        A2UI_FUNCTION_CALL_SCHEMA,
+    ]
+}
+A2UI_DYNAMIC_STRING_LIST_SCHEMA = {
+    "oneOf": [
+        {"type": "array", "items": {"type": "string"}},
+        A2UI_DATA_BINDING_SCHEMA,
+        A2UI_FUNCTION_CALL_SCHEMA,
+    ]
+}
+A2UI_DYNAMIC_VALUE_SCHEMA = {
+    "oneOf": [
+        {"type": "string"},
+        {"type": "number"},
+        {"type": "boolean"},
+        {"type": "array"},
+        A2UI_DATA_BINDING_SCHEMA,
+        A2UI_FUNCTION_CALL_SCHEMA,
+    ]
+}
+A2UI_CHILD_LIST_SCHEMA = {
+    "oneOf": [
+        {"type": "array", "items": A2UI_COMPONENT_ID_SCHEMA},
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["componentId", "path"],
+            "properties": {
+                "componentId": A2UI_COMPONENT_ID_SCHEMA,
+                "path": {
+                    "type": "string",
+                    "description": "Data-model path containing component property objects.",
+                },
+            },
+        },
+    ]
+}
 A2UI_ACTION_SCHEMA = {
     "type": "object",
     "oneOf": [
@@ -110,7 +195,10 @@ A2UI_ACTION_SCHEMA = {
                     "required": ["name"],
                     "properties": {
                         "name": {"type": "string", "minLength": 1, "maxLength": 128},
-                        "context": {"type": "object"},
+                        "context": {
+                            "type": "object",
+                            "additionalProperties": A2UI_DYNAMIC_VALUE_SCHEMA,
+                        },
                     },
                 }
             },
@@ -118,94 +206,346 @@ A2UI_ACTION_SCHEMA = {
         {
             "additionalProperties": False,
             "required": ["functionCall"],
-            "properties": {
-                "functionCall": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["call"],
-                    "properties": {
-                        "call": {"type": "string", "minLength": 1, "maxLength": 128},
-                        "args": {"type": "object"},
-                        "returnType": {
-                            "type": "string",
-                            "enum": [
-                                "string",
-                                "number",
-                                "boolean",
-                                "array",
-                                "object",
-                                "any",
-                                "void",
-                            ],
-                        },
-                    },
-                }
-            },
+            "properties": {"functionCall": A2UI_FUNCTION_CALL_SCHEMA},
         },
     ],
 }
-A2UI_BUTTON_COMPONENT_SCHEMA = {
+A2UI_ACCESSIBILITY_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["id", "component", "child", "action"],
     "properties": {
-        "id": {"type": "string", "minLength": 1, "maxLength": 128},
-        "component": {"const": "Button"},
-        "child": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "description": (
-                "ID of a separate Text or Icon component. Never put button text in a text field."
-            ),
-        },
-        "variant": {"type": "string", "enum": ["default", "primary", "borderless"]},
-        "action": A2UI_ACTION_SCHEMA,
-        "accessibility": {"type": "object"},
-        "weight": {"type": "number"},
-        "checks": {"type": "array"},
-        "isValid": {"type": "boolean"},
-        "validationErrors": {"type": "array", "items": {"type": "string"}},
+        "label": A2UI_DYNAMIC_STRING_SCHEMA,
+        "description": A2UI_DYNAMIC_STRING_SCHEMA,
     },
 }
-A2UI_OTHER_COMPONENT_SCHEMA = {
+A2UI_CHECK_RULE_SCHEMA = {
     "type": "object",
-    "required": ["id", "component"],
+    "additionalProperties": False,
+    "required": ["condition", "message"],
     "properties": {
-        "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "description": "Component ID. One component should use the ID root.",
-        },
-        "component": {
-            "type": "string",
-            "enum": [
-                "AudioPlayer",
-                "Card",
-                "CheckBox",
-                "ChoicePicker",
-                "Column",
-                "DateTimeInput",
-                "Divider",
-                "Icon",
-                "Image",
-                "List",
-                "Modal",
-                "Row",
-                "Slider",
-                "Tabs",
-                "Text",
-                "TextField",
-                "Video",
-            ],
-        },
+        "condition": A2UI_DYNAMIC_BOOLEAN_SCHEMA,
+        "message": {"type": "string"},
     },
-    "additionalProperties": True,
 }
-A2UI_COMPONENT_SCHEMA = {
-    "oneOf": [A2UI_BUTTON_COMPONENT_SCHEMA, A2UI_OTHER_COMPONENT_SCHEMA],
+A2UI_CHECKABLE_PROPERTIES = {
+    "checks": {"type": "array", "items": A2UI_CHECK_RULE_SCHEMA},
+    "isValid": {"type": "boolean"},
+    "validationErrors": {"type": "array", "items": {"type": "string"}},
 }
+A2UI_COMMON_COMPONENT_PROPERTIES = {
+    "accessibility": A2UI_ACCESSIBILITY_SCHEMA,
+    "weight": {"type": "number", "description": "Relative flex-grow weight in a Row or Column."},
+}
+
+
+def _a2ui_component_schema(
+    name: str,
+    *,
+    required: list[str] | None = None,
+    properties: dict | None = None,
+    description: str,
+) -> dict:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["id", "component", *(required or [])],
+        "properties": {
+            "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Unique component ID. The top-level component normally uses root.",
+            },
+            "component": {"const": name},
+            **A2UI_COMMON_COMPONENT_PROPERTIES,
+            **(properties or {}),
+        },
+        "description": description,
+    }
+
+
+_A2UI_LAYOUT_PROPERTIES = {
+    "children": A2UI_CHILD_LIST_SCHEMA,
+    "justify": {
+        "type": "string",
+        "enum": ["start", "center", "end", "spaceBetween", "spaceAround", "spaceEvenly", "stretch"],
+    },
+    "align": {"type": "string", "enum": ["start", "center", "end", "stretch"]},
+}
+_A2UI_ICON_NAMES = [
+    "accountCircle",
+    "add",
+    "arrowBack",
+    "arrowForward",
+    "attachFile",
+    "calendarToday",
+    "call",
+    "camera",
+    "check",
+    "close",
+    "delete",
+    "download",
+    "edit",
+    "event",
+    "error",
+    "fastForward",
+    "favorite",
+    "favoriteOff",
+    "folder",
+    "help",
+    "home",
+    "info",
+    "locationOn",
+    "lock",
+    "lockOpen",
+    "mail",
+    "menu",
+    "moreVert",
+    "moreHoriz",
+    "notificationsOff",
+    "notifications",
+    "pause",
+    "payment",
+    "person",
+    "phone",
+    "photo",
+    "play",
+    "print",
+    "refresh",
+    "rewind",
+    "search",
+    "send",
+    "settings",
+    "share",
+    "shoppingCart",
+    "skipNext",
+    "skipPrevious",
+    "star",
+    "starHalf",
+    "starOff",
+    "stop",
+    "upload",
+    "visibility",
+    "visibilityOff",
+    "volumeDown",
+    "volumeMute",
+    "volumeOff",
+    "volumeUp",
+    "warning",
+]
+
+A2UI_COMPONENT_SCHEMAS = [
+    _a2ui_component_schema(
+        "Text",
+        required=["text"],
+        properties={
+            "text": A2UI_DYNAMIC_STRING_SCHEMA,
+            "variant": {"type": "string", "enum": ["h1", "h2", "h3", "h4", "h5", "caption", "body"]},
+        },
+        description="Text with optional basic Markdown and a semantic style variant.",
+    ),
+    _a2ui_component_schema(
+        "Image",
+        required=["url"],
+        properties={
+            "url": A2UI_DYNAMIC_STRING_SCHEMA,
+            "description": A2UI_DYNAMIC_STRING_SCHEMA,
+            "fit": {"type": "string", "enum": ["contain", "cover", "fill", "none", "scaleDown"]},
+            "variant": {
+                "type": "string",
+                "enum": ["icon", "avatar", "smallFeature", "mediumFeature", "largeFeature", "header"],
+            },
+        },
+        description="Image loaded from a URL or dynamic string value.",
+    ),
+    _a2ui_component_schema(
+        "Icon",
+        required=["name"],
+        properties={
+            "name": {
+                "oneOf": [
+                    {"type": "string", "enum": _A2UI_ICON_NAMES},
+                    {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["svgPath"],
+                        "properties": {"svgPath": {"type": "string"}},
+                    },
+                    {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["path"],
+                        "properties": {"path": {"type": "string"}},
+                    },
+                ]
+            }
+        },
+        description="Built-in icon name or a custom path definition.",
+    ),
+    _a2ui_component_schema(
+        "Video",
+        required=["url"],
+        properties={"url": A2UI_DYNAMIC_STRING_SCHEMA},
+        description="Video player for a URL or dynamic string value.",
+    ),
+    _a2ui_component_schema(
+        "AudioPlayer",
+        required=["url"],
+        properties={
+            "url": A2UI_DYNAMIC_STRING_SCHEMA,
+            "description": A2UI_DYNAMIC_STRING_SCHEMA,
+        },
+        description="Audio player with an optional accessible description.",
+    ),
+    _a2ui_component_schema(
+        "Row",
+        required=["children"],
+        properties=_A2UI_LAYOUT_PROPERTIES,
+        description="Horizontal layout containing referenced child components.",
+    ),
+    _a2ui_component_schema(
+        "Column",
+        required=["children"],
+        properties=_A2UI_LAYOUT_PROPERTIES,
+        description="Vertical layout containing referenced child components.",
+    ),
+    _a2ui_component_schema(
+        "List",
+        required=["children"],
+        properties={
+            "children": A2UI_CHILD_LIST_SCHEMA,
+            "direction": {"type": "string", "enum": ["vertical", "horizontal"]},
+            "align": {"type": "string", "enum": ["start", "center", "end", "stretch"]},
+            "listStyle": {"type": "string", "enum": ["ordered", "unordered", "none"]},
+        },
+        description="Vertical or horizontal list of referenced child components.",
+    ),
+    _a2ui_component_schema(
+        "Card",
+        required=["child"],
+        properties={"child": A2UI_COMPONENT_ID_SCHEMA},
+        description="Card containing one referenced child; use a Row or Column for multiple items.",
+    ),
+    _a2ui_component_schema(
+        "Tabs",
+        required=["tabs"],
+        properties={
+            "tabs": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["title", "child"],
+                    "properties": {
+                        "title": A2UI_DYNAMIC_STRING_SCHEMA,
+                        "child": A2UI_COMPONENT_ID_SCHEMA,
+                    },
+                },
+            }
+        },
+        description="Tabbed view whose entries reference separately defined child components.",
+    ),
+    _a2ui_component_schema(
+        "Modal",
+        required=["trigger", "content"],
+        properties={
+            "trigger": A2UI_COMPONENT_ID_SCHEMA,
+            "content": A2UI_COMPONENT_ID_SCHEMA,
+        },
+        description="Modal with referenced trigger and content components.",
+    ),
+    _a2ui_component_schema(
+        "Divider",
+        properties={"axis": {"type": "string", "enum": ["horizontal", "vertical"]}},
+        description="Horizontal or vertical divider.",
+    ),
+    _a2ui_component_schema(
+        "Button",
+        required=["child", "action"],
+        properties={
+            "child": A2UI_COMPONENT_ID_SCHEMA,
+            "variant": {"type": "string", "enum": ["default", "primary", "borderless"]},
+            "action": A2UI_ACTION_SCHEMA,
+            **A2UI_CHECKABLE_PROPERTIES,
+        },
+        description="Action button referencing a separate Text or Icon child component.",
+    ),
+    _a2ui_component_schema(
+        "TextField",
+        required=["label"],
+        properties={
+            "label": A2UI_DYNAMIC_STRING_SCHEMA,
+            "value": A2UI_DYNAMIC_STRING_SCHEMA,
+            "variant": {"type": "string", "enum": ["longText", "number", "shortText", "obscured"]},
+            "validationRegexp": {"type": "string"},
+            **A2UI_CHECKABLE_PROPERTIES,
+        },
+        description="Single-line, multiline, numeric, or obscured text input.",
+    ),
+    _a2ui_component_schema(
+        "CheckBox",
+        required=["label", "value"],
+        properties={
+            "label": A2UI_DYNAMIC_STRING_SCHEMA,
+            "value": A2UI_DYNAMIC_BOOLEAN_SCHEMA,
+            **A2UI_CHECKABLE_PROPERTIES,
+        },
+        description="Boolean checkbox with a label and literal or data-bound value.",
+    ),
+    _a2ui_component_schema(
+        "ChoicePicker",
+        required=["options", "value"],
+        properties={
+            "label": A2UI_DYNAMIC_STRING_SCHEMA,
+            "variant": {"type": "string", "enum": ["multipleSelection", "mutuallyExclusive"]},
+            "options": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["label", "value"],
+                    "properties": {
+                        "label": A2UI_DYNAMIC_STRING_SCHEMA,
+                        "value": {"type": "string"},
+                    },
+                },
+            },
+            "value": A2UI_DYNAMIC_STRING_LIST_SCHEMA,
+            "displayStyle": {"type": "string", "enum": ["checkbox", "chips"]},
+            "filterable": {"type": "boolean"},
+            **A2UI_CHECKABLE_PROPERTIES,
+        },
+        description="Single- or multiple-selection input backed by stable string values.",
+    ),
+    _a2ui_component_schema(
+        "Slider",
+        required=["max", "value"],
+        properties={
+            "label": A2UI_DYNAMIC_STRING_SCHEMA,
+            "min": {"type": "number"},
+            "max": {"type": "number"},
+            "value": A2UI_DYNAMIC_NUMBER_SCHEMA,
+            **A2UI_CHECKABLE_PROPERTIES,
+        },
+        description="Numeric slider with literal or data-bound current value.",
+    ),
+    _a2ui_component_schema(
+        "DateTimeInput",
+        required=["value"],
+        properties={
+            "value": A2UI_DYNAMIC_STRING_SCHEMA,
+            "enableDate": {"type": "boolean"},
+            "enableTime": {"type": "boolean"},
+            "min": A2UI_DYNAMIC_STRING_SCHEMA,
+            "max": A2UI_DYNAMIC_STRING_SCHEMA,
+            "label": A2UI_DYNAMIC_STRING_SCHEMA,
+            **A2UI_CHECKABLE_PROPERTIES,
+        },
+        description="Date and/or time input using an ISO 8601 string value.",
+    ),
+]
+A2UI_COMPONENT_SCHEMA = {"oneOf": A2UI_COMPONENT_SCHEMAS}
 A2UI_MESSAGE_SCHEMA = {
     "type": "object",
     "oneOf": [
@@ -283,16 +623,19 @@ A2UI_MESSAGE_SCHEMA = {
         },
     ],
 }
+A2UI_MESSAGES_SCHEMA = {
+    "type": "array",
+    "minItems": 1,
+    "maxItems": 100,
+    "items": A2UI_MESSAGE_SCHEMA,
+}
 
 RENDER_A2UI_PARAMETERS = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
         "messages": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 100,
-            "items": A2UI_MESSAGE_SCHEMA,
+            **A2UI_MESSAGES_SCHEMA,
             "description": (
                 "Ordered A2UI v0.9.1 messages. A new or replaced surface must start with "
                 "createSurface, followed by updateComponents and/or updateDataModel. A Button "

@@ -321,6 +321,142 @@ def a2ui_messages() -> list[dict[str, Any]]:
     ]
 
 
+def all_basic_component_messages() -> list[dict[str, Any]]:
+    components = [
+        {"id": "root", "component": "Card", "child": "layout"},
+        {
+            "id": "layout",
+            "component": "Column",
+            "children": [
+                "text",
+                "image",
+                "icon",
+                "video",
+                "audio",
+                "row",
+                "list",
+                "tabs",
+                "modal",
+                "divider",
+                "button",
+                "text-field",
+                "checkbox",
+                "choice",
+                "slider",
+                "date-time",
+            ],
+            "justify": "spaceBetween",
+            "align": "stretch",
+        },
+        {
+            "id": "text",
+            "component": "Text",
+            "text": "Device details",
+            "variant": "h3",
+            "weight": 1,
+            "accessibility": {"label": "Device details"},
+        },
+        {
+            "id": "image",
+            "component": "Image",
+            "url": {"path": "/imageUrl"},
+            "description": "Device image",
+            "fit": "contain",
+        },
+        {"id": "icon", "component": "Icon", "name": "info"},
+        {
+            "id": "video",
+            "component": "Video",
+            "url": {"call": "deviceVideoUrl", "args": {}, "returnType": "string"},
+        },
+        {
+            "id": "audio",
+            "component": "AudioPlayer",
+            "url": "https://example.test/alarm.mp3",
+            "description": "Alarm recording",
+        },
+        {"id": "row", "component": "Row", "children": [], "justify": "center"},
+        {
+            "id": "list",
+            "component": "List",
+            "children": [],
+            "direction": "vertical",
+            "listStyle": "unordered",
+        },
+        {"id": "tabs", "component": "Tabs", "tabs": [{"title": "Details", "child": "text"}]},
+        {"id": "modal", "component": "Modal", "trigger": "button", "content": "text"},
+        {"id": "divider", "component": "Divider", "axis": "horizontal"},
+        {
+            "id": "button",
+            "component": "Button",
+            "child": "button-label",
+            "variant": "primary",
+            "action": {"event": {"name": "confirm", "context": {"deviceId": "42"}}},
+        },
+        {"id": "button-label", "component": "Text", "text": "Confirm"},
+        {
+            "id": "text-field",
+            "component": "TextField",
+            "label": "Comment",
+            "value": {"path": "/comment"},
+            "variant": "longText",
+            "checks": [{"condition": {"path": "/commentValid"}, "message": "Required"}],
+            "isValid": True,
+            "validationErrors": [],
+        },
+        {
+            "id": "checkbox",
+            "component": "CheckBox",
+            "label": "Include history",
+            "value": {"path": "/includeHistory"},
+        },
+        {
+            "id": "choice",
+            "component": "ChoicePicker",
+            "label": "Priority",
+            "options": [
+                {"label": "Normal", "value": "normal"},
+                {"label": "Urgent", "value": "urgent"},
+            ],
+            "value": ["normal"],
+            "variant": "mutuallyExclusive",
+            "displayStyle": "chips",
+            "filterable": True,
+        },
+        {"id": "slider", "component": "Slider", "label": "Limit", "min": 0, "max": 10, "value": 5},
+        {
+            "id": "date-time",
+            "component": "DateTimeInput",
+            "label": "Schedule",
+            "value": "",
+            "enableDate": True,
+            "enableTime": True,
+        },
+    ]
+    return [
+        {
+            "version": "v0.9.1",
+            "createSurface": {
+                "surfaceId": "all-basic-components",
+                "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+                "sendDataModel": True,
+            },
+        },
+        {
+            "version": "v0.9.1",
+            "updateComponents": {
+                "surfaceId": "all-basic-components",
+                "components": components,
+            },
+        },
+    ]
+
+
+def component_by_id(messages: list[dict[str, Any]], component_id: str) -> dict[str, Any]:
+    components = messages[1]["updateComponents"]["components"]
+    return next(component for component in components if component["id"] == component_id)
+
+
 @pytest.mark.asyncio
 async def test_a2ui_tool_routes_protocol_messages_and_returns_structured_action() -> None:
     client = FakeClient()
@@ -346,6 +482,179 @@ async def test_a2ui_tool_routes_protocol_messages_and_returns_structured_action(
         },
         "dataModel": {"version": "v0.9.1", "surfaces": {}},
     }
+
+
+@pytest.mark.asyncio
+async def test_a2ui_tool_accepts_all_basic_catalog_components() -> None:
+    client = FakeClient()
+    tool = RenderA2uiTool(lambda: client)
+
+    with request_context(RequestContext(channel="websocket", chat_id="chat-a")):
+        result = await tool.execute(
+            messages=all_basic_component_messages(),
+            wait_for_action=False,
+        )
+
+    assert not isinstance(result, ToolResult)
+    assert len(client.a2ui_published) == 1
+    component_schemas = tool.parameters["properties"]["messages"]["items"]["oneOf"][1][
+        "properties"
+    ]["updateComponents"]["properties"]["components"]["items"]["oneOf"]
+    assert {schema["properties"]["component"]["const"] for schema in component_schemas} == {
+        "AudioPlayer",
+        "Button",
+        "Card",
+        "CheckBox",
+        "ChoicePicker",
+        "Column",
+        "DateTimeInput",
+        "Divider",
+        "Icon",
+        "Image",
+        "List",
+        "Modal",
+        "Row",
+        "Slider",
+        "Tabs",
+        "Text",
+        "TextField",
+        "Video",
+    }
+    assert all(schema["additionalProperties"] is False for schema in component_schemas)
+
+
+@pytest.mark.parametrize(
+    ("component_id", "required_property"),
+    [
+        ("audio", "url"),
+        ("button", "action"),
+        ("root", "child"),
+        ("checkbox", "label"),
+        ("choice", "options"),
+        ("layout", "children"),
+        ("date-time", "value"),
+        ("icon", "name"),
+        ("image", "url"),
+        ("list", "children"),
+        ("modal", "content"),
+        ("row", "children"),
+        ("slider", "max"),
+        ("tabs", "tabs"),
+        ("text", "text"),
+        ("text-field", "label"),
+        ("video", "url"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a2ui_tool_rejects_missing_component_properties_before_publish(
+    component_id: str,
+    required_property: str,
+) -> None:
+    client = FakeClient()
+    tool = RenderA2uiTool(lambda: client)
+    messages = all_basic_component_messages()
+    component_by_id(messages, component_id).pop(required_property)
+
+    with request_context(RequestContext(channel="websocket", chat_id="chat-a")):
+        result = await tool.execute(messages=messages, wait_for_action=False)
+
+    assert isinstance(result, ToolResult)
+    assert result.is_error is True
+    assert client.a2ui_published == []
+
+
+@pytest.mark.parametrize(
+    ("component_id", "property_name", "invalid_value"),
+    [
+        ("text", "variant", "headline"),
+        ("image", "fit", "crop"),
+        ("icon", "name", "unknownIcon"),
+        ("choice", "filterable", "yes"),
+        ("video", "url", {"call": "deviceVideoUrl", "returnType": "string"}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a2ui_tool_rejects_invalid_component_values_before_publish(
+    component_id: str,
+    property_name: str,
+    invalid_value: Any,
+) -> None:
+    client = FakeClient()
+    tool = RenderA2uiTool(lambda: client)
+    messages = all_basic_component_messages()
+    component_by_id(messages, component_id)[property_name] = invalid_value
+
+    with request_context(RequestContext(channel="websocket", chat_id="chat-a")):
+        result = await tool.execute(messages=messages, wait_for_action=False)
+
+    assert isinstance(result, ToolResult)
+    assert result.is_error is True
+    assert client.a2ui_published == []
+
+
+@pytest.mark.asyncio
+async def test_a2ui_tool_rejects_unknown_component_property_before_publish() -> None:
+    client = FakeClient()
+    tool = RenderA2uiTool(lambda: client)
+    messages = all_basic_component_messages()
+    component_by_id(messages, "text")["color"] = "red"
+
+    with request_context(RequestContext(channel="websocket", chat_id="chat-a")):
+        result = await tool.execute(messages=messages, wait_for_action=False)
+
+    assert isinstance(result, ToolResult)
+    assert result.is_error is True
+    assert client.a2ui_published == []
+
+
+@pytest.mark.parametrize(
+    ("component_id", "property_name"),
+    [
+        ("root", "child"),
+        ("layout", "children"),
+        ("tabs", "tabs"),
+        ("modal", "content"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a2ui_tool_rejects_missing_referenced_components_before_publish(
+    component_id: str,
+    property_name: str,
+) -> None:
+    client = FakeClient()
+    tool = RenderA2uiTool(lambda: client)
+    messages = all_basic_component_messages()
+    component = component_by_id(messages, component_id)
+    if property_name == "children":
+        component[property_name][0] = "missing-component"
+    elif property_name == "tabs":
+        component[property_name][0]["child"] = "missing-component"
+    else:
+        component[property_name] = "missing-component"
+
+    with request_context(RequestContext(channel="websocket", chat_id="chat-a")):
+        result = await tool.execute(messages=messages, wait_for_action=False)
+
+    assert isinstance(result, ToolResult)
+    assert result.is_error is True
+    assert "references missing component" in str(result)
+    assert client.a2ui_published == []
+
+
+@pytest.mark.asyncio
+async def test_a2ui_tool_rejects_non_label_button_child_before_publish() -> None:
+    client = FakeClient()
+    tool = RenderA2uiTool(lambda: client)
+    messages = all_basic_component_messages()
+    component_by_id(messages, "button")["child"] = "divider"
+
+    with request_context(RequestContext(channel="websocket", chat_id="chat-a")):
+        result = await tool.execute(messages=messages, wait_for_action=False)
+
+    assert isinstance(result, ToolResult)
+    assert result.is_error is True
+    assert "must reference a Text or Icon component" in str(result)
+    assert client.a2ui_published == []
 
 
 @pytest.mark.asyncio
